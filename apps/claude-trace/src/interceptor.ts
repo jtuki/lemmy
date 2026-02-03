@@ -9,6 +9,7 @@ export interface InterceptorConfig {
 	logBaseName?: string;
 	enableRealTimeHTML?: boolean;
 	logLevel?: "debug" | "info" | "warn" | "error";
+	appendMode?: boolean; // If true, append to existing log file instead of clearing
 }
 
 export class ClaudeTrafficLogger {
@@ -25,6 +26,7 @@ export class ClaudeTrafficLogger {
 			logDirectory: ".claude-trace",
 			enableRealTimeHTML: true,
 			logLevel: "info",
+			appendMode: false,
 			...config,
 		};
 
@@ -45,13 +47,21 @@ export class ClaudeTrafficLogger {
 		// Initialize HTML generator
 		this.htmlGenerator = new HTMLGenerator();
 
-		// Clear log file
-		fs.writeFileSync(this.logFile, "");
+		// Clear log file only if not in append mode
+		if (!this.config.appendMode) {
+			fs.writeFileSync(this.logFile, "");
+		} else if (!fs.existsSync(this.logFile)) {
+			// In append mode, create empty file if it doesn't exist
+			fs.writeFileSync(this.logFile, "");
+		}
 
 		// Output the actual filenames with absolute paths
 		console.log(`Logs will be written to:`);
 		console.log(`  JSONL: ${path.resolve(this.logFile)}`);
 		console.log(`  HTML:  ${path.resolve(this.htmlFile)}`);
+		if (this.config.appendMode) {
+			console.log(`  Mode: Append (existing logs will be preserved)`);
+		}
 	}
 
 	private isClaudeAPI(url: string | URL): boolean {
@@ -449,6 +459,9 @@ export class ClaudeTrafficLogger {
 		this.pendingRequests.clear();
 		console.log(`Cleanup complete. Logged ${this.pairs.length} pairs`);
 
+		// Note: HTML generation will be handled by the VSCode extension after each message
+		// We don't generate HTML here to avoid async issues during process exit
+
 		// Open browser if requested
 		const shouldOpenBrowser = process.env.CLAUDE_TRACE_OPEN_BROWSER === "true";
 		if (shouldOpenBrowser && fs.existsSync(this.htmlFile)) {
@@ -483,7 +496,13 @@ export function initializeInterceptor(config?: InterceptorConfig): ClaudeTraffic
 		return globalLogger;
 	}
 
-	globalLogger = new ClaudeTrafficLogger(config);
+	// Read appendMode from environment variable if not specified in config
+	const appendMode = config?.appendMode ?? process.env.CLAUDE_TRACE_APPEND_MODE === "true";
+
+	globalLogger = new ClaudeTrafficLogger({
+		...config,
+		appendMode,
+	});
 	globalLogger.instrumentAll();
 
 	// Setup cleanup on process exit only once
